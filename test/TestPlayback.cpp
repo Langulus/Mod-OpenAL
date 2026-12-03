@@ -1,11 +1,39 @@
 /// SPDX-License-Identifier: GPL-3.0-or-later
 #include <Langulus/CppAPI/Audio.hpp>
+#include <Langulus/CppAPI/Physical.hpp>
 #include <Langulus/Testing.hpp>
 #include <chrono>
 #include <thread>
 
 using namespace Langulus;
 using namespace std::chrono_literals;
+
+TEST_CASE("Flow sound assets play once per physical instance") {
+   auto root = Things::Thing::Root("FileSystem", "ArtSound", "OpenAL", "Physics");
+   auto bell = root.CreateChild();
+   auto add = [&](const char* code) {
+      auto recipe = Flow::Code{Text{code}}.Parse().As<Recipe>();
+      REQUIRE(bell->CreatePartToken(recipe.GetTarget().GetName(), Absorb, recipe.GetDescriptor()).GetCount() == 1);
+   };
+   add("Sound(`pulse.wav`)");
+   add("OpenAudio::Audible()");
+   auto* audible = bell->GetPartMeta("OpenAudio::Audible");
+   REQUIRE(audible);
+   auto send = [&](const char* code) {
+      auto verb = Flow::Code{Text{code}}.Parse(false).As<Verb>().In(audible);
+      REQUIRE(verb.Run());
+      return verb.GetOutput();
+   };
+   CHECK(send("play").As<size_t>() == 1);
+   root.CreatePart<Things::World>();
+   add("Euclidean::Instance(place(1, 0, 3))");
+   add("Euclidean::Instance(place(4, 2, 3))");
+   CHECK(send("play").As<size_t>() == 2);
+   send("pause");
+   REQUIRE(root.Update(10ms));
+   send("resume");
+   send("stop");
+}
 
 TEST_CASE("OpenAL plays sound assets, refills streams and supports positioning") {
    auto root = Things::Thing::Root<false>("FileSystem", "ArtSound", "OpenAL");

@@ -1,5 +1,5 @@
 /// SPDX-License-Identifier: GPL-3.0-or-later
-#include <Langulus/CppAPI/Audio.hpp>
+#include "Audible.hpp"
 #include <Langulus/Factory.hpp>
 #include <Langulus/LocalMemberAbilities.hpp>
 #define AL_ALEXT_PROTOTYPES
@@ -249,14 +249,22 @@ namespace OpenAudio
       using CTTI_Bases = AudioModule;
       Device output;
       TFactory<Source> sources;
+      TFactory<Audible> audibles;
 
       Backend(Runtime* rt, Neat const&) : Downcastable {this}, Module {rt} {}
-      void Create(Verb& verb) { sources.Create(this, verb); }
-      void Teardown() override { sources.Teardown(); }
+      void Create(Verb& verb) {
+         sources.Create(this, verb);
+         audibles.Create(this, verb);
+      }
+      void Teardown() override {
+         audibles.Teardown();
+         sources.Teardown();
+      }
       bool Update(Time) override {
          Current current {output.context.get()};
          for (auto& source : sources)
             if (source.voice) source.voice->Update();
+         for (auto& audible : audibles) audible.Update();
          return true;
       }
       void SetListener(AudioVector at, AudioVector forward, AudioVector up) override {
@@ -279,7 +287,91 @@ namespace OpenAudio
       : Downcastable {this}, ProducedFrom {backend, desc}, context {backend->output.context.get()} {
       Couple(desc);
    }
+
+   Audible::Audible(Backend const* backend, Neat const& desc)
+      : Downcastable {this}, ProducedFrom {backend, desc} {
+      Couple(desc);
+   }
+   Audible::~Audible() { Stop(); }
+   void Audible::Teardown() {
+      Stop();
+      ProducedFrom<Backend>::Teardown();
+      Part::Teardown();
+   }
+   void Audible::Stop() {
+      if (voices.empty()) return;
+      Current current {GetProducer()->output.context.get()};
+      voices.clear();
+   }
+   void Audible::Pause(bool pause) {
+      Current current {GetProducer()->output.context.get()};
+      for (auto& [key, voice] : voices) {
+         ALint state;
+         alGetSourcei(voice->source, AL_SOURCE_STATE, &state);
+         if (pause && state == AL_PLAYING) alSourcePause(voice->source);
+         if (!pause && state == AL_PAUSED) alSourcePlay(voice->source);
+         Check("Pause or resume audible");
+      }
+   }
+
+   static void Position(Voice& voice, Instance const& instance) {
+      const auto p = instance.GetModelTransform().GetPosition();
+      alSource3f(voice.source, AL_POSITION, p[0], p[1], p[2]);
+      Check("Position audible instance");
+   }
+
+   size_t Audible::Play() {
+      Current current {GetProducer()->output.context.get()};
+      decltype(voices) next;
+      for (auto owner : GetOwners()) {
+         const auto* sound = dynamic_cast<const Sound*>(owner->GetPartMeta(MetaDataOf<Sound>()));
+         if (!sound) throw std::invalid_argument("An audible needs a Sound on its Thing");
+         auto start = [&](Instance const* instance) {
+            if (instance && sound->GetFormat().channels != 1)
+               throw std::invalid_argument("Instanced audibles require mono sound");
+            auto voice = std::make_unique<Voice>(*sound, false);
+            alSourcei(voice->source, AL_SOURCE_RELATIVE, !instance);
+            if (instance) Position(*voice, *instance);
+            voice->Start(PlaybackMode::Buffered);
+            next.emplace(Emitter{owner, instance}, std::move(voice));
+         };
+         bool instanced = false;
+         for (auto part : owner->GetParts())
+            if (auto* body = dynamic_cast<const Instance*>(part)) {
+               start(body);
+               instanced = true;
+            }
+         if (!instanced) start(nullptr);
+      }
+      voices.swap(next);
+      return voices.size();
+   }
+
+   void Audible::Update() {
+      // Owners and their physical instances can disappear between updates.
+      for (auto it = voices.begin(); it != voices.end();) {
+         const auto [owner, body] = it->first;
+         bool attached = false;
+         for (auto candidate : GetOwners()) {
+            if (candidate != owner) continue;
+            if (!body) attached = true;
+            else for (auto part : candidate->GetParts())
+               if (part == body) { attached = true; break; }
+            break;
+         }
+         ALint state;
+         alGetSourcei(it->second->source, AL_SOURCE_STATE, &state);
+         Check("Query audible instance");
+         if (!attached || state == AL_STOPPED) it = voices.erase(it);
+         else {
+            if (body) Position(*it->second, *body);
+            ++it;
+         }
+      }
+   }
 }
 
 LANGULUS_DEFINE_MODULE(OpenAudio::Backend, 8, "OpenAL",
-   "Buffered, streaming and positional audio playback", "", Langulus::Things::AudioModule, OpenAudio::Source)
+   "Buffered, streaming and positional audio playback", "", Langulus::Things::AudioModule,
+   Langulus::Things::AudioSource, OpenAudio::Source, OpenAudio::Audible,
+   Langulus::Tags::Place, Langulus::Verbs::Play, Langulus::Verbs::Pause)
