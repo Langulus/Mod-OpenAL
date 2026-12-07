@@ -1,5 +1,6 @@
 /// SPDX-License-Identifier: GPL-3.0-or-later
 #include "Audible.hpp"
+#include <Langulus/Math/Tags.hpp>
 #include <Langulus/Factory.hpp>
 #include <Langulus/LocalMemberAbilities.hpp>
 #define AL_ALEXT_PROTOTYPES
