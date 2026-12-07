@@ -4,6 +4,21 @@
 the concrete ArtSound implementation. Load `FileSystem` and `ArtSound` as well
 when playing WAV or Ogg Vorbis assets.
 
+In Flow, put a `Sound` and an `OpenAudio::Audible` on the same Thing:
+
+```text
+Thing(name(`bell`), Sound(`pulse.wav`), OpenAudio::Audible(),
+      Euclidean::Instance(place(1, 0, 3)),
+      Euclidean::Instance(place(4, 2, 3)))
+```
+
+Dispatch `play` to the audible to retrigger the cue. It returns the number of
+voices started. Each physical instance gets its own mono voice, which follows
+its model transform until stopped, removed, or finished. Without an instance
+the cue plays once relative to the listener (mono or stereo). `pause`, `resume`
+and `stop` affect only this audible. Independently triggered cues can overlap.
+Use the lower-level `AudioSource` below for streaming and explicit positioning.
+
 ```cpp
 #include <Langulus/CppAPI/Audio.hpp>
 
